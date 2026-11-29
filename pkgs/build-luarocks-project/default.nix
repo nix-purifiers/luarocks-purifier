@@ -461,7 +461,10 @@ let
         };
       });
     in
-    package;
+    if info.outputs.lua != [ ] || info.outputs.lib != [ ] then
+      lua.pkgs.toLuaModule package
+    else
+      package;
 
   packages = builtins.listToAttrs (
     map (info: {

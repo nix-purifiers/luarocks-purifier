@@ -251,6 +251,24 @@ dependencies and test dependencies of every rockspec into `lua_modules`.
 After it, `luarocks-purifier luarocks make` and `luarocks-purifier luarocks
 test` work with the network cut off.
 
+## Use installed rocks in a Lua environment
+
+A package with Lua modules can be passed to the original interpreter's
+`withPackages`:
+
+```nix
+let
+  project = pkgs.luarocks-purifier.buildLuarocksProject { src = ./.; };
+  rock = project.packages.mylib;
+in
+rock.lua.withPackages (_: [ rock ])
+```
+
+The package keeps the modules and dependencies installed by LuaRocks from
+the lock. It carries the selected Lua derivation as `luaModule`, so LuaJIT
+module consumers such as Lazy can require the exact interpreter they use.
+Use the same interpreter derivation for the build and the consumer.
+
 ## Editor
 
 After `prefetch`, `lua_modules` holds every dependency as a standard
