@@ -94,7 +94,9 @@ let
   luarocks-purifier-shims = shims;
 
   cache = callPackage ./cache.nix {
-    projectSource = cleanSource;
+    # Read definition files from the authored source at evaluation time.
+    # Only the sandbox build uses the filtered copy.
+    projectSource = src;
     inherit
       luaSDKs
       lockFile

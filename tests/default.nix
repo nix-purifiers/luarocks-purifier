@@ -64,19 +64,24 @@ let
   appLock = builtins.fromJSON (builtins.readFile ./fixtures/app/luarocks-purifier.lock.json);
   withHash = lock: lock // { contentHash = contentHash lock; };
   appWith =
-    lock:
+    lockFile:
     build {
       src = ./fixtures/app;
-      lockFile = builtins.toFile "luarocks-purifier.lock.json" (builtins.toJSON lock);
+      inherit lockFile;
     };
+  # Track fixture inputs so a cold evaluation can read them without a build.
+  checkedLock =
+    lockFile: expected:
+    assert builtins.fromJSON (builtins.readFile lockFile) == expected;
+    lockFile;
   # The lock in memory holds one problem, whose message names
   # `luarocks-purifier lock`, and evaluating the rock fails.
   rejects =
-    name: lock:
+    name: lockFile:
     let
       inMemory = readLock {
         src = ./fixtures/app;
-        lockFile = builtins.toFile "luarocks-purifier.lock.json" (builtins.toJSON lock);
+        inherit lockFile;
       };
       problem = builtins.head inMemory.problems;
     in
@@ -86,7 +91,7 @@ let
     assert lib.assertMsg (lib.hasInfix "`luarocks-purifier lock`" problem)
       "the message for the ${name} lockfile does not name `luarocks-purifier lock`: ${problem}";
     assert lib.assertMsg (
-      !(builtins.tryEval (appWith lock).packages.app.drvPath).success
+      !(builtins.tryEval (appWith lockFile).packages.app.drvPath).success
     ) "the builder accepted the ${name} lockfile";
     pkgs.runCommand "conformance-${name}" { } ''
       echo ${lib.escapeShellArg problem}
@@ -98,16 +103,20 @@ in
 
   # A lockfile made from other rockspecs than the source holds.
   conformance-stale = rejects "stale" (
-    withHash (appLock // { definitionHash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="; })
+    checkedLock ./static/locks/stale.json (
+      withHash (appLock // { definitionHash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="; })
+    )
   );
   # A lockfile with a download hash changed by hand.
   conformance-tampered = rejects "tampered" (
-    appLock
-    // {
-      downloads = map (
-        d: if d.path == "server/lpeg-1.1.0-2.src.rock" then d // { hash = lib.fakeHash; } else d
-      ) appLock.downloads;
-    }
+    checkedLock ./static/locks/tampered.json (
+      appLock
+      // {
+        downloads = map (
+          d: if d.path == "server/lpeg-1.1.0-2.src.rock" then d // { hash = lib.fakeHash; } else d
+        ) appLock.downloads;
+      }
+    )
   );
   # Lockfiles that are not valid: one without the fields the builder reads,
   # and one of another format version.
@@ -115,8 +124,10 @@ in
     pkgs.runCommand "conformance-malformed"
       {
         checks = [
-          (rejects "malformed" { version = 3; })
-          (rejects "old-format" (withHash (appLock // { version = 0; })))
+          (rejects "malformed" (checkedLock ./static/locks/malformed.json { version = 3; }))
+          (rejects "old-format" (
+            checkedLock ./static/locks/old-format.json (withHash (appLock // { version = 0; }))
+          ))
         ];
       }
       ''
@@ -133,7 +144,8 @@ in
           downloads = builtins.filter (d: d.path != "server/lpeg-1.1.0-2.src.rock") appLock.downloads;
         }
       );
-      failure = pkgs.testers.testBuildFailure (appWith lock).packages.app;
+      lockFile = checkedLock ./static/locks/missing.json lock;
+      failure = pkgs.testers.testBuildFailure (appWith lockFile).packages.app;
     in
     pkgs.runCommand "conformance-missing" { } ''
       grep -q 'run `luarocks-purifier lock`' ${failure}/testBuildFailure.log
@@ -145,26 +157,22 @@ in
   # neither lockfile, with luarocks.lock kept outside it too.
   conformance-external =
     let
-      withoutLockfiles =
-        files:
-        lib.fileset.toSource {
-          root = ./fixtures/app;
-          fileset = lib.fileset.difference ./fixtures/app (lib.fileset.unions files);
-        };
       external = build {
-        src = withoutLockfiles [ ./fixtures/app/luarocks-purifier.lock.json ];
+        src = ./static/app-external;
         lockFile = ./fixtures/app/luarocks-purifier.lock.json;
       };
       externalToolLock = build {
-        src = withoutLockfiles [
-          ./fixtures/app/luarocks-purifier.lock.json
-          ./fixtures/app/luarocks.lock
-        ];
+        src = ./static/app-external-all;
         lockFile = ./fixtures/app/luarocks-purifier.lock.json;
         luarocksLock = ./fixtures/app/luarocks.lock;
       };
     in
     pkgs.runCommand "conformance-external" { } ''
+      diff -r --exclude=luarocks-purifier.lock.json ${./fixtures/app} ${./static/app-external}
+      diff -r --exclude=luarocks-purifier.lock.json --exclude=luarocks.lock ${./fixtures/app} ${./static/app-external-all}
+      test ! -e ${./static/app-external}/luarocks-purifier.lock.json
+      test ! -e ${./static/app-external-all}/luarocks-purifier.lock.json
+      test ! -e ${./static/app-external-all}/luarocks.lock
       ${external.packages.app.bin.app} "a b a" | grep -q 'a = 2'
       ${externalToolLock.packages.app.bin.app} "a b a" | grep -q 'a = 2'
       touch $out
