@@ -110,7 +110,9 @@ test={type="command",script="test.lua"}
           p=import f.inputs.nixpkgs {system=builtins.currentSystem;overlays=[f.overlays.default];};
           scope=p.luarocks-purifier.overrideScope (_: _: { luaSDKs=import (/. + builtins.getEnv "LUA_SDK_FILE"); });
           project=scope.buildLuarocksProject {src=/. + builtins.getEnv "LUA_SDK_SOURCE";};
-          in [project.packages.application project.tests project.release]'''
+          application=project.packages.application;
+          in assert application.luaModule == application.lua;
+             [application project.tests project.release]'''
         built=json.loads(run(['nix','build','--impure','--no-link','--json','--expr',build_expression],root,build_env,True))
         paths=[Path(output) for item in built for output in item['outputs'].values()]
         package=next(p for p in paths if (p/'share/lua'/abi/'application.lua').exists())
