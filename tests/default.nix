@@ -280,6 +280,33 @@ in
     touch $out
   '';
 
+  lua-module-consumers =
+    let
+      jitRock = libProject.packages.lib;
+      jitEnv = jitRock.lua.withPackages (_: [ jitRock ]);
+      appEnv = app.lua.withPackages (_: [ app ]);
+    in
+    assert jitRock.luaModule == jitRock.lua;
+    assert app.luaModule == app.lua;
+    pkgs.runCommand "lua-module-consumers" { } ''
+      unset LUA_PATH LUA_CPATH LUA_PATH_5_4 LUA_CPATH_5_4
+      ${jitEnv}/bin/luajit - > jit-origin <<'LUA'
+      local lib = require("lib")
+      print(debug.getinfo(lib.show, "S").source:sub(2))
+      assert(lib.show({answer = 42}):find("answer = 42", 1, true))
+      LUA
+      test "$(realpath "$(cat jit-origin)")" = "${jitRock.modules.lib}"
+      ${appEnv}/bin/lua - > zlib-origin <<'LUA'
+      local zlib = require("zlib")
+      print(assert(package.searchpath("zlib", package.cpath)))
+      local encoded = zlib.deflate()("locked LuaRocks dependency", "finish")
+      assert(zlib.inflate()(encoded) == "locked LuaRocks dependency")
+      assert(type(require("app").main) == "function")
+      LUA
+      test "$(realpath "$(cat zlib-origin)")" = "${app}/lib/lua/5.4/zlib.so"
+      touch "$out"
+    '';
+
   generated-zip-reproducible =
     pkgs.runCommand "generated-zip-reproducible"
       {

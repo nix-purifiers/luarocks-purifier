@@ -463,7 +463,20 @@ let
         };
       });
     in
-    package;
+    if info.outputs.lua != [ ] || info.outputs.lib != [ ] then
+      if lua ? pkgs then
+        lua.pkgs.toLuaModule package
+      else
+        # Custom SDKs may expose only the interpreter derivation. LuaRocks
+        # installs the complete module tree into this package.
+        package.overrideAttrs (old: {
+          passthru = old.passthru // {
+            luaModule = lua;
+            requiredLuaModules = [ lua ];
+          };
+        })
+    else
+      package;
 
   packages = builtins.listToAttrs (
     map (info: {
